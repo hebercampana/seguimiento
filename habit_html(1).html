@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<title>Habit Tracker</title>
+<link rel="manifest" href="/manifest.json"/>
+<meta name="theme-color" content="#080F1E"/>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{background:#080F1E;color:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;min-height:100vh;padding:16px 12px 60px}
+  #app{max-width:440px;margin:0 auto}
+  /* Header */
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}
+  .nav-btn{background:#0F1E35;border:1px solid #1E3A5F;color:#F1F5F9;font-size:26px;border-radius:12px;width:44px;height:44px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  .nav-btn:disabled{opacity:.2}
+  .month-title{font-size:22px;font-weight:800;text-align:center}
+  .month-year{font-size:13px;color:#64748B;text-align:center;margin-top:2px}
+  /* Habit card */
+  .card{background:#0F1E35;border:1px solid #1E3A5F;border-radius:16px;padding:14px 12px;margin-bottom:14px}
+  .card-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .card-left{display:flex;align-items:center;gap:8px}
+  .card-right{display:flex;align-items:center;gap:10px}
+  .badge{font-size:12px;color:#94A3B8;background:#1E293B;padding:3px 8px;border-radius:99px}
+  .del-btn{background:none;border:none;color:#334155;cursor:pointer;font-size:17px;padding:0;line-height:1}
+  .habit-name{font-weight:700;font-size:15px}
+  .reward-icon{font-size:22px;border-radius:50%;width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border-width:1.5px;border-style:solid}
+  /* Grid */
+  .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+  .cell{aspect-ratio:1;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:#CBD5E1;cursor:pointer;border:2px solid transparent;transition:transform .08s,background .1s;user-select:none}
+  .cell.future{color:#2A4A6A;cursor:default}
+  .cell.invalid{background:transparent!important;border:none;cursor:default;color:transparent}
+  .cell.today{border-color:#60A5FA!important}
+  .cell.done{background:#16A34A}
+  .cell.missed{background:#DC2626}
+  .cell.empty{background:#1A2E4A}
+  /* Legend */
+  .legend{display:flex;gap:12px;margin-top:9px;font-size:10px;color:#475569}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:3px}
+  /* Progress */
+  .progress-wrap{margin-top:11px}
+  .progress-labels{display:flex;justify-content:space-between;font-size:11px;color:#94A3B8;margin-bottom:4px}
+  .progress-track{background:#1A2E4A;border-radius:99px;height:6px}
+  .progress-fill{height:6px;border-radius:99px;transition:width .4s}
+  .max-level{text-align:center;margin-top:10px;font-size:13px;color:#C084FC;font-weight:700}
+  /* Add */
+  .add-row{display:flex;gap:8px;margin-top:10px}
+  .add-input{flex:1;background:#0F1E35;border:1px solid #1E3A5F;border-radius:12px;padding:12px 14px;color:#F1F5F9;font-size:14px;outline:none}
+  .add-input::placeholder{color:#334155}
+  .add-btn{background:#3B82F6;border:none;border-radius:12px;padding:12px 20px;color:#fff;font-weight:800;font-size:20px;cursor:pointer}
+  /* Rewards legend */
+  .rewards-card{margin-top:22px;background:#0F1E35;border:1px solid #1E3A5F;border-radius:12px;padding:12px 14px}
+  .rewards-title{font-size:11px;color:#475569;margin-bottom:8px;font-weight:600;text-transform:uppercase;letter-spacing:1px}
+  .reward-row{display:flex;align-items:center;gap:10px;padding:4px 0}
+  .reward-piece{font-size:18px}
+  .reward-text{font-size:13px;color:#94A3B8}
+  /* Empty state */
+  .empty-state{text-align:center;color:#334155;padding:60px 0 40px;font-size:15px}
+  .empty-emoji{font-size:40px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+const REWARDS = [
+  {days:30, piece:"♟", color:"#E8833A", glow:"#E8833A44", label:"Peón"},
+  {days:60, piece:"♗", color:"#22C55E", glow:"#22C55E44", label:"Alfil"},
+  {days:90, piece:"♛", color:"#C084FC", glow:"#C084FC44", label:"Reina"},
+];
+
+const now = new Date();
+let todayY=now.getFullYear(), todayM=now.getMonth(), todayD=now.getDate();
+let vYear=todayY, vMonth=todayM;
+let habits=[];
+
+function load(){
+  try{ const s=localStorage.getItem("ht-habits"); if(s) habits=JSON.parse(s); }catch(e){}
+}
+function save(){
+  try{ localStorage.setItem("ht-habits",JSON.stringify(habits)); }catch(e){}
+}
+
+function dateKey(y,m,d){ return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
+function daysInMonth(y,m){ return new Date(y,m+1,0).getDate(); }
+function isFuture(day){
+  return new Date(vYear,vMonth,day) > new Date(todayY,todayM,todayD);
+}
+
+function getStreak(records){
+  let s=0, d=new Date(todayY,todayM,todayD);
+  while(true){
+    const k=dateKey(d.getFullYear(),d.getMonth(),d.getDate());
+    if(records[k]==="done"){s++;d.setDate(d.getDate()-1);}
+    else break;
+  }
+  return s;
+}
+
+function toggle(hid, day){
+  if(isFuture(day)||day>daysInMonth(vYear,vMonth)) return;
+  const k=dateKey(vYear,vMonth,day);
+  habits=habits.map(h=>{
+    if(h.id!==hid) return h;
+    const rec={...h.records};
+    if(!rec[k]) rec[k]="done";
+    else if(rec[k]==="done") rec[k]="missed";
+    else delete rec[k];
+    return {...h,records:rec};
+  });
+  save(); render();
+}
+
+function addHabit(){
+  const inp=document.getElementById("new-habit");
+  const name=inp.value.trim();
+  if(!name) return;
+  habits.push({id:Date.now().toString(),name,records:{}});
+  inp.value="";
+  save(); render();
+}
+
+function delHabit(id){
+  habits=habits.filter(h=>h.id!==id);
+  save(); render();
+}
+
+function render(){
+  const dim=daysInMonth(vYear,vMonth);
+  const isCurrentMonth=vYear===todayY&&vMonth===todayM;
+
+  let html=`
+  <div class="header">
+    <button class="nav-btn" onclick="prevMonth()">‹</button>
+    <div>
+      <div class="month-title">${MONTHS[vMonth]}</div>
+      <div class="month-year">${vYear}</div>
+    </div>
+    <button class="nav-btn" ${isCurrentMonth?"disabled":""} onclick="nextMonth()">›</button>
+  </div>`;
+
+  if(habits.length===0){
+    html+=`<div class="empty-state"><div class="empty-emoji">🏁</div>Agregá tu primer hábito abajo</div>`;
+  }
+
+  habits.forEach(h=>{
+    const streak=getStreak(h.records);
+    const earned=[...REWARDS].reverse().find(r=>streak>=r.days);
+    const next=REWARDS.find(r=>streak<r.days);
+    const pct=next?Math.round((streak/next.days)*100):100;
+
+    let cells="";
+    for(let day=1;day<=31;day++){
+      const k=dateKey(vYear,vMonth,day);
+      const st=h.records[k];
+      const fut=isFuture(day);
+      const inv=day>dim;
+      const isToday=isCurrentMonth&&day===todayD;
+      let cls="cell";
+      if(inv) cls+=" invalid";
+      else if(fut) cls+=" future empty";
+      else if(st==="done") cls+=" done";
+      else if(st==="missed") cls+=" missed";
+      else cls+=" empty";
+      if(isToday) cls+=" today";
+      const click=(!fut&&!inv)?`ontouchstart="this.style.transform='scale(.88)'" ontouchend="this.style.transform='scale(1)';toggle('${h.id}',${day})" onclick="toggle('${h.id}',${day})"`:""
+      cells+=`<div class="${cls}" ${click}>${inv?"":day}</div>`;
+    }
+
+    const rewardIcon=earned?`<span class="reward-icon" style="color:${earned.color};background:${earned.glow};border-color:${earned.color}">${earned.piece}</span>`:"";
+    const progress=next?`
+      <div class="progress-wrap">
+        <div class="progress-labels">
+          <span>Próxima: <span style="color:${next.color}">${next.piece} ${next.label}</span></span>
+          <span>${streak} / ${next.days} días</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" style="width:${pct}%;background:${next.color};box-shadow:0 0 8px ${next.color}88"></div>
+        </div>
+      </div>`:`<div class="max-level">♛ ¡Nivel máximo alcanzado!</div>`;
+
+    html+=`
+    <div class="card" style="${earned?`box-shadow:0 0 18px ${earned.glow}`:""}">
+      <div class="card-header">
+        <div class="card-left">
+          ${rewardIcon}
+          <span class="habit-name">${h.name}</span>
+        </div>
+        <div class="card-right">
+          <span class="badge">🔥 ${streak}</span>
+          <button class="del-btn" onclick="delHabit('${h.id}')">✕</button>
+        </div>
+      </div>
+      <div class="grid">${cells}</div>
+      <div class="legend">
+        <span><span class="dot" style="background:#16A34A"></span>Cumplido</span>
+        <span><span class="dot" style="background:#DC2626"></span>No cumplido</span>
+        <span><span class="dot" style="background:#1A2E4A"></span>Sin marcar</span>
+      </div>
+      ${progress}
+    </div>`;
+  });
+
+  html+=`
+  <div class="add-row">
+    <input id="new-habit" class="add-input" placeholder="Nuevo hábito…" onkeydown="if(event.key==='Enter')addHabit()"/>
+    <button class="add-btn" onclick="addHabit()">+</button>
+  </div>
+  <div class="rewards-card">
+    <div class="rewards-title">Logros</div>
+    ${REWARDS.map(r=>`
+    <div class="reward-row">
+      <span class="reward-piece" style="color:${r.color}">${r.piece}</span>
+      <span class="reward-text">${r.label} — <strong style="color:#F1F5F9">${r.days} días</strong> de racha</span>
+    </div>`).join("")}
+  </div>`;
+
+  document.getElementById("app").innerHTML=html;
+}
+
+function prevMonth(){
+  if(vMonth===0){vMonth=11;vYear--;}else vMonth--;
+  render();
+}
+function nextMonth(){
+  if(vYear===todayY&&vMonth>=todayM) return;
+  if(vMonth===11){vMonth=0;vYear++;}else vMonth++;
+  render();
+}
+
+load(); render();
+</script>
+</body>
+</html>
